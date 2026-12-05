@@ -1,0 +1,23 @@
+/build/
+/.gradle/
+/.idea/
+/.vscode/
+local.properties
+*.iml
+*.apk
+*.aab
+*.idsig
+*.jks
+*.keystore
+*.p12
+*.cbz
+*.cbr
+*.zip
+*.rar
+*.7z
+/downloads/
+/Devils Line/
+.env
+.env.*
+Thumbs.db
+.DS_Store

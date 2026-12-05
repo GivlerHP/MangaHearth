@@ -1,0 +1,9 @@
+<resources>
+    <style name="MangaHearthTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#DCB3FF</item>
+        <item name="android:colorBackground">#151419</item>
+        <item name="android:windowBackground">#151419</item>
+        <item name="android:statusBarColor">#151419</item>
+        <item name="android:navigationBarColor">#151419</item>
+    </style>
+</resources>

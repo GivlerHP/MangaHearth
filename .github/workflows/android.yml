@@ -1,0 +1,27 @@
+name: Android build
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Android SDK packages
+        shell: pwsh
+        run: |
+          $manager = Get-ChildItem (Join-Path $env:ANDROID_HOME 'cmdline-tools') -Filter sdkmanager.bat -Recurse |
+            Select-Object -First 1
+          if (!$manager) { throw 'Android sdkmanager not found on the runner.' }
+          & $manager.FullName 'platforms;android-36' 'build-tools;36.0.0'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run tests and build APK
+        shell: pwsh
+        run: ./build.ps1
