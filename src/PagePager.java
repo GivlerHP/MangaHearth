@@ -58,7 +58,7 @@ final class PagePager extends View {
                 return true;
             }
             @Override public boolean onDoubleTap(MotionEvent event) {
-                setZoom(zoom > 1 ? 1 : 2.5f, event.getX(), event.getY(), event.getX(), event.getY());
+                setZoom(zoom != 1 ? 1 : 2.5f, event.getX(), event.getY(), event.getX(), event.getY());
                 return true;
             }
         });
@@ -110,7 +110,7 @@ final class PagePager extends View {
             settle(0, page);
             return;
         }
-        setZoom(1, 0, 0, 0, 0);
+        if (zoom > 1) setZoom(1, 0, 0, 0, 0);
         settle(-direction * spatialOrder() * getWidth(), target);
     }
 
@@ -121,7 +121,7 @@ final class PagePager extends View {
             animation = null;
         }
         shift = 0;
-        setZoom(1, 0, 0, 0, 0);
+        if (zoom > 1) setZoom(1, 0, 0, 0, 0);
         select(target);
     }
 
@@ -193,7 +193,7 @@ final class PagePager extends View {
             return;
         }
         Page entry = pages.get(index);
-        float scale = fit(entry) * (active ? zoom : 1);
+        float scale = fit(entry) * (active ? zoom : Math.min(zoom, 1));
         float width = entry.width * scale, height = entry.height * scale;
         float left = (getWidth() - width) / 2 + offset + (active ? panX : 0);
         float top = (getHeight() - height) / 2 + (active ? panY : 0);
@@ -206,7 +206,7 @@ final class PagePager extends View {
     }
 
     private void setZoom(float target, float fromX, float fromY, float toX, float toY) {
-        float next = clamp(target, 1, 4);
+        float next = clamp(target, .5f, 4);
         float ratio = next / zoom;
         float cx = getWidth() / 2f, cy = getHeight() / 2f;
         panX = toX - cx - (fromX - cx - panX) * ratio;

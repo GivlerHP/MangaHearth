@@ -253,10 +253,11 @@ public class ReaderActivity extends Activity {
         scans.submit(() -> {
             ArrayList<Page> result = new ArrayList<>();
             try (ZipFile zip = archive(chapter)) {
+                int sourceIndex = 0;
                 for (String name : names(zip)) {
                     BitmapFactory.Options size = bounds(zip, name);
                     if (size.outWidth > 0 && size.outHeight > 0)
-                        result.add(new Page(name, size.outWidth, size.outHeight));
+                        Page.append(result, name, size.outWidth, size.outHeight, sourceIndex++);
                 }
             } catch (IOException ignored) {}
             runOnUiThread(() -> {
@@ -269,7 +270,14 @@ public class ReaderActivity extends Activity {
                 resume = chapter;
                 page = Math.max(0, Math.min(pages.size() - 1, prefs.getInt("page:" + chapter.file, 0)));
                 savedOffset = prefs.getInt("offset:" + chapter.file, 0);
-                prefs.edit().putInt("count:" + chapter.file, pages.size()).putString("resume", chapter.file)
+                int previousCount = prefs.getInt("count:" + chapter.file, 0);
+                if (previousCount != pages.size() && pages.size() > pages.get(pages.size() - 1).sourceIndex + 1) {
+                    int width = getResources().getDisplayMetrics().widthPixels;
+                    page = Page.fromOriginal(pages, page, savedOffset, width);
+                    savedOffset = Math.max(0, savedOffset - pages.get(page).screenTop(width));
+                }
+                prefs.edit().putInt("page:" + chapter.file, page).putInt("offset:" + chapter.file, savedOffset)
+                    .putInt("count:" + chapter.file, pages.size()).putString("resume", chapter.file)
                     .putLong("time:" + chapter.file, System.currentTimeMillis()).apply();
                 renderReader();
             });
@@ -482,13 +490,13 @@ public class ReaderActivity extends Activity {
 
     void loadBitmap(int ticket, int index, int width, java.util.function.Consumer<Bitmap> onLoaded) {
         Chapter chapter = current;
-        String name = pages.get(index).name;
+        Page entry = pages.get(index);
         images.submit(() -> {
             if (ticket != generation) return;
             Bitmap bitmap = null;
             try (ZipFile zip = archive(chapter)) {
-                bitmap = decode(zip, name, Math.max(1, width), 3_000_000L);
-            } catch (IOException ignored) {}
+                bitmap = decodePage(zip, entry, Math.max(1, width));
+            } catch (IOException | IllegalArgumentException ignored) {}
             Bitmap result = bitmap;
             runOnUiThread(() -> {
                 if (ticket == generation) onLoaded.accept(result);

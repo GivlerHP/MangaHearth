@@ -17,6 +17,8 @@ import static com.local.mangareader.ArchivePages.*;
 final class LibraryScreen {
     private final ReaderActivity host;
     private final ReaderStyle style;
+    private String filter = "Все";
+    private static final String[] STATUSES = {"Читаю", "Прочитано", "В планах", "Отложено", "Брошено"};
     private String query = "";
     private final Map<String, Integer> positions = new HashMap<>();
     private final android.util.LruCache<String, Bitmap> covers = new android.util.LruCache<String, Bitmap>(8 * 1024 * 1024) {
@@ -72,6 +74,18 @@ final class LibraryScreen {
                 Chapter target = host.resume != null && host.resume.series.equals(host.selectedSeries) ? host.resume : initial;
                 style.add(body, seriesFeature(initial, host.selectedSeries,
                     plural(chapterCount, "глава", "главы", "глав"), () -> host.open(target)), 16);
+                String series = host.selectedSeries;
+                LinearLayout tools = style.row();
+                tools.addView(style.button(status(series) + "  ▾", false, () -> statusMenu(series)),
+                    new LinearLayout.LayoutParams(0, -2, 1));
+                TextView star = style.button(favorite(series) ? "★" : "☆", favorite(series), () -> toggleFavorite(series));
+                star.setTextSize(22);
+                star.setContentDescription(favorite(series) ? "Убрать из любимого" : "Добавить в любимое");
+                tools.addView(star);
+                TextView more = style.button("⋯", false, () -> seriesMenu(series));
+                more.setContentDescription("Действия с серией");
+                tools.addView(more);
+                style.add(body, tools, 12);
                 style.add(body, style.label("Главы", 24, INK, true), 20);
             }
             long size = 0;
@@ -128,6 +142,26 @@ final class LibraryScreen {
         body.requestFocus();
         style.add(body, search, 22);
         LinearLayout collection = style.column();
+        HorizontalScrollView tabs = new HorizontalScrollView(host);
+        tabs.setHorizontalScrollBarEnabled(false);
+        LinearLayout filters = style.row();
+        tabs.addView(filters);
+        for (String label : new String[]{"Все", "Любимое", "Читаю", "Прочитано", "В планах", "Отложено", "Брошено"}) {
+            TextView tab = style.button(label, false, () -> {
+                filter = label;
+                for (int i = 0; i < filters.getChildCount(); i++) {
+                    TextView item = (TextView) filters.getChildAt(i);
+                    selectTab(item, label.contentEquals(item.getText()));
+                }
+                fillCollection(collection);
+            });
+            selectTab(tab, filter.equals(label));
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
+            params.rightMargin = style.dp(6);
+            filters.addView(tab, params);
+            if (filter.equals(label)) tabs.post(() -> tabs.scrollTo(tab.getLeft(), 0));
+        }
+        style.add(body, tabs, 12);
         style.add(body, collection, 8);
         fillCollection(collection);
         search.addTextChangedListener(new TextWatcher() {
@@ -161,12 +195,24 @@ final class LibraryScreen {
             }
             chapters.add(chapter);
         }
+        for (String key : host.prefs.getAll().keySet()) {
+            if (!key.startsWith("history:") || !host.prefs.getBoolean(key, false)) continue;
+            String name = key.substring("history:".length());
+            if (name.toLowerCase(Locale.ROOT).contains(query.trim().toLowerCase(Locale.ROOT)))
+                groups.putIfAbsent(name, new ArrayList<>());
+        }
+        groups.entrySet().removeIf(entry -> {
+            String name = entry.getKey();
+            if (filter.equals("Все")) return entry.getValue().isEmpty();
+            if (filter.equals("Любимое")) return !favorite(name);
+            return !filter.equals(status(name, entry.getValue()));
+        });
         if (groups.isEmpty()) {
             LinearLayout empty = style.column();
             empty.setPadding(style.dp(20), style.dp(24), style.dp(20), style.dp(24));
             empty.setBackground(style.surface(CARD, 22));
-            empty.addView(style.label(host.library.isEmpty() ? "Здесь появится ваша манга" : "Ничего не найдено", 22, INK, true));
-            if (host.library.isEmpty()) style.add(empty, style.label("Выберите архивы CBZ или ZIP с изображениями. Чтобы собрать главы в одну серию, импортируйте её папку.", 16, MUTED, false), 10);
+            empty.addView(style.label(host.library.isEmpty() && filter.equals("Все") ? "Здесь появится ваша манга" : "Ничего не найдено", 22, INK, true));
+            if (host.library.isEmpty() && filter.equals("Все")) style.add(empty, style.label("Выберите архивы CBZ или ZIP с изображениями. Чтобы собрать главы в одну серию, импортируйте её папку.", 16, MUTED, false), 10);
             style.add(body, empty, 24);
         } else {
             style.add(body, style.label("Коллекция", 22, INK, true), 20);
@@ -182,13 +228,25 @@ final class LibraryScreen {
                 }
                 String name = entry.getKey();
                 ArrayList<Chapter> chapters = entry.getValue();
+                if (chapters.isEmpty()) {
+                    TextView item = style.button(name + "\nПрочитано · без файлов", false, () -> historyMenu(name));
+                    item.setMinHeight(style.dp(130));
+                    addTile(shelf, item, slot++);
+                    if (slot == columns) slot = 0;
+                    continue;
+                }
                 int read = 0;
                 for (Chapter chapter : chapters) if (host.prefs.getBoolean("read:" + chapter.file, false)) read++;
                 String detail = plural(chapters.size(), "глава", "главы", "глав");
-                if (read > 0) detail += "  ·  Прочитано " + read + "/" + chapters.size();
+                detail = (favorite(name) ? "★  " : "") + status(name, chapters) + "\n" + detail;
+                if (read > 0) detail += "  ·  " + read + "/" + chapters.size();
                 View card = coverCard(chapters.get(0), name, detail, () -> {
                     host.selectedSeries = name;
                     show();
+                });
+                card.setOnLongClickListener(view -> {
+                    seriesMenu(name);
+                    return true;
                 });
                 addTile(shelf, card, slot++);
                 if (slot == columns) slot = 0;
@@ -197,6 +255,129 @@ final class LibraryScreen {
                 for (; slot < columns; slot++) addTile(shelf, new Space(host), slot);
             }
         }
+    }
+
+    private void selectTab(TextView tab, boolean active) {
+        tab.setSelected(active);
+        tab.setTextColor(active ? DARK : INK);
+        tab.setBackground(style.surface(active ? ACCENT : CARD, 16));
+    }
+
+    private boolean favorite(String name) {
+        return host.prefs.getBoolean("favorite:" + name, false);
+    }
+
+    private void toggleFavorite(String name) {
+        host.prefs.edit().putBoolean("favorite:" + name, !favorite(name)).apply();
+        show();
+    }
+
+    private List<Chapter> chaptersOf(String name) {
+        List<Chapter> chapters = new ArrayList<>();
+        for (Chapter chapter : host.library) if (chapter.series.equals(name)) chapters.add(chapter);
+        return chapters;
+    }
+
+    private String status(String name) {
+        return status(name, chaptersOf(name));
+    }
+
+    private String status(String name, List<Chapter> chapters) {
+        if (chapters.isEmpty()) return "Прочитано";
+        String manual = host.prefs.getString("status:" + name, null);
+        if (manual != null) return manual;
+        boolean started = false, finished = true;
+        for (Chapter chapter : chapters) {
+            boolean read = host.prefs.getBoolean("read:" + chapter.file, false);
+            finished &= read;
+            started |= read || host.prefs.contains("time:" + chapter.file);
+        }
+        if (finished) return "Прочитано";
+        return started ? "Читаю" : "В планах";
+    }
+
+    private void statusMenu(String name) {
+        String[] choices = Arrays.copyOf(STATUSES, STATUSES.length + 1);
+        choices[STATUSES.length] = "Автоматически по прогрессу";
+        String manual = host.prefs.getString("status:" + name, null);
+        int selected = manual == null ? STATUSES.length : Arrays.asList(STATUSES).indexOf(manual);
+        new android.app.AlertDialog.Builder(host).setTitle(name)
+            .setSingleChoiceItems(choices, selected, (dialog, index) -> {
+                dialog.dismiss();
+                android.content.SharedPreferences.Editor edit = host.prefs.edit();
+                if (index == STATUSES.length) edit.remove("status:" + name);
+                else edit.putString("status:" + name, STATUSES[index]);
+                edit.remove("history:" + name).apply();
+                show();
+            }).show();
+    }
+
+    private void seriesMenu(String name) {
+        String[] actions = {"Статус чтения", favorite(name) ? "Убрать из любимого" : "Добавить в любимое",
+            "Удалить и оставить в прочитанном", "Удалить из библиотеки"};
+        new android.app.AlertDialog.Builder(host).setTitle(name).setItems(actions, (dialog, index) -> {
+            if (index == 0) statusMenu(name);
+            else if (index == 1) toggleFavorite(name);
+            else confirmSeriesRemoval(name, index == 2);
+        }).show();
+    }
+
+    private void historyMenu(String name) {
+        new android.app.AlertDialog.Builder(host).setTitle(name)
+            .setMessage("Файлы удалены. Для чтения импортируйте серию заново.")
+            .setPositiveButton("Импорт", (dialog, which) -> host.choose(false))
+            .setNeutralButton(favorite(name) ? "Убрать из любимого" : "В любимое",
+                (dialog, which) -> toggleFavorite(name))
+            .setNegativeButton("Забыть", (dialog, which) -> confirmSeriesRemoval(name, false)).show();
+    }
+
+    private void confirmSeriesRemoval(String name, boolean remember) {
+        List<Chapter> chapters = chaptersOf(name);
+        String message = chapters.isEmpty() ? "Удалить запись из истории и любимого?"
+            : "Приложение удалит свои копии глав (" + chapters.size() + "). Исходные архивы сохранятся. "
+                + (remember ? "Название останется в разделе «Прочитано»." : "Запись о серии и отметка «Любимое» будут удалены.");
+        new android.app.AlertDialog.Builder(host).setTitle(name).setMessage(message)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Удалить", (dialog, which) -> removeSeries(name, remember)).show();
+    }
+
+    private void removeSeries(String name, boolean remember) {
+        if (host.importing) {
+            host.toast("Дождитесь завершения импорта");
+            return;
+        }
+        List<Chapter> chapters = chaptersOf(name);
+        android.content.SharedPreferences.Editor edit = host.prefs.edit();
+        if (remember) {
+            edit.putBoolean("history:" + name, true).putString("status:" + name, "Прочитано");
+            for (Chapter chapter : chapters) edit.putBoolean("read:" + chapter.file, true);
+            if (!edit.commit()) {
+                host.toast("Не удалось сохранить историю");
+                return;
+            }
+        }
+        int failed = 0;
+        edit = host.prefs.edit();
+        for (Chapter chapter : chapters) {
+            File copy = new File(host.getFilesDir(), chapter.file);
+            if (copy.exists() && !copy.delete()) {
+                failed++;
+                continue;
+            }
+            host.library.remove(chapter);
+            covers.remove(chapter.file);
+            if (host.resume == chapter) edit.remove("resume");
+            edit.remove("title:" + chapter.file).remove("series:" + chapter.file)
+                .remove("archiveChecked:" + chapter.file);
+        }
+        if (!remember && failed == 0)
+            edit.remove("history:" + name).remove("favorite:" + name).remove("status:" + name);
+        edit.apply();
+        host.updateResume();
+        host.selectedSeries = null;
+        if (failed > 0) host.toast("Не удалось удалить глав: " + failed);
+        else if (remember) filter = "Прочитано";
+        show();
     }
 
     private void addTile(LinearLayout shelf, View tile, int slot) {

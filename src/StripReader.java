@@ -80,7 +80,7 @@ final class StripReader extends View {
                 return performClick();
             }
             @Override public boolean onDoubleTap(MotionEvent event) {
-                scaleAt(zoom > 1 ? 1 : 2.5f, event.getX(), event.getY(), event.getX(), event.getY());
+                scaleAt(zoom != 1 ? 1 : 2.5f, event.getX(), event.getY(), event.getX(), event.getY());
                 return true;
             }
         });
@@ -144,7 +144,7 @@ final class StripReader extends View {
 
     private float endButtonTop() { return tops[pages.size()] * zoom - y + dp(12); }
 
-    private float maxX() { return getWidth() * (zoom - 1); }
+    private float maxX() { return Math.max(0, getWidth() * (zoom - 1)); }
 
     private float maxY() {
         return Math.max(tops[pages.size() - 1] * zoom,
@@ -165,10 +165,11 @@ final class StripReader extends View {
 
     private void scaleAt(float target, float fromX, float fromY, float toX, float toY) {
         fling.forceFinished(true);
-        float next = Math.max(1, Math.min(4, target));
+        float next = Math.max(.5f, Math.min(4, target));
         float ratio = next / zoom;
+        float margin = Math.max(0, getWidth() * (1 - zoom) / 2);
         zoom = next;
-        move((x + fromX) * ratio - toX, (y + fromY) * ratio - toY);
+        move((x + fromX - margin) * ratio - toX, (y + fromY) * ratio - toY);
     }
 
     @Override public void computeScroll() {
@@ -186,7 +187,8 @@ final class StripReader extends View {
             float bottom = tops[index + 1] * zoom - y;
             Bitmap bitmap = cache.get(index);
             if (bitmap != null) {
-                rect.set(-x, top, getWidth() * zoom - x, bottom);
+                float left = Math.max(0, getWidth() * (1 - zoom) / 2) - x;
+                rect.set(left, top, left + getWidth() * zoom, bottom);
                 canvas.drawBitmap(bitmap, null, rect, paint);
             } else {
                 request(index);

@@ -1,6 +1,8 @@
 package com.local.mangareader;
 
 import android.graphics.Bitmap;
+import android.graphics.BitmapRegionDecoder;
+import android.graphics.Rect;
 import android.graphics.BitmapFactory;
 import java.io.*;
 import java.util.*;
@@ -92,6 +94,24 @@ final class ArchivePages {
 
     static Bitmap decode(ZipFile zip, String name, int width) throws IOException {
         return decode(zip, name, width, 1_000_000L);
+    }
+
+    static Bitmap decodePage(ZipFile zip, Page page, int width) throws IOException {
+        if (page.height == page.sourceHeight) return decode(zip, page.name, width, 3_000_000L);
+        try (InputStream stream = zip.getInputStream(zip.getEntry(page.name))) {
+            BitmapRegionDecoder decoder = BitmapRegionDecoder.newInstance(stream, false);
+            if (decoder == null) throw new IOException("Unsupported image region");
+            try {
+                BitmapFactory.Options options = new BitmapFactory.Options();
+                options.inSampleSize = 1;
+                while ((long) page.width * page.height / options.inSampleSize / options.inSampleSize > 3_000_000L)
+                    options.inSampleSize *= 2;
+                Rect region = new Rect(0, page.top, page.width, page.top + page.height);
+                return decoder.decodeRegion(region, options);
+            } finally {
+                decoder.recycle();
+            }
+        }
     }
 
     static Bitmap decode(ZipFile zip, String name, int width, long maximumPixels) throws IOException {

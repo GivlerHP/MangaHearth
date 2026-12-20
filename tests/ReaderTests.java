@@ -15,7 +15,8 @@ public final class ReaderTests {
         check("Legacy imports stored with CBZ extension can be expanded", ReaderTests::legacyCollection);
         check("Reading progress keys exclude unrelated preferences", ReaderTests::progressKeys);
         check("Chapter and page numbers sort numerically", ReaderTests::pageOrder);
-        if (args.length > 0) check("Devils Line ZIP dispatches all nested CBZ files", () -> realCollection(args[0]));
+        check("Tall pages retain full width and restore the original position", ReaderTests::tallPages);
+        if (args.length > 0) check("Series ZIP dispatches all nested CBZ files", () -> realCollection(args[0]));
         System.out.printf("%d tests passed%n", passed);
     }
 
@@ -116,6 +117,9 @@ public final class ReaderTests {
         expect(true, ProgressBackup.progressKey("resume"));
         expect(true, ProgressBackup.progressKey("mode:Devils Line"));
         expect(true, ProgressBackup.progressKey("rtl:Devils Line"));
+        expect(true, ProgressBackup.progressKey("status:Noragami"));
+        expect(true, ProgressBackup.progressKey("favorite:Noragami"));
+        expect(true, ProgressBackup.progressKey("history:Noragami"));
         expect(false, ProgressBackup.progressKey("title:" + chapter));
         expect(false, ProgressBackup.progressKey("page:../test.cbz"));
     }
@@ -127,18 +131,38 @@ public final class ReaderTests {
         expect(true, ArchivePages.CHAPTER.matcher("Vol 01 - Ch 001.00").matches());
     }
 
+    private static void tallPages() {
+        List<Page> pages = new ArrayList<>();
+        Page.append(pages, "001.png", 720, 27529, 0);
+        int bottom = 0;
+        for (Page part : pages) {
+            expect(bottom, part.top);
+            expect(720, part.width);
+            expect(true, part.height * part.width <= 3_000_000);
+            bottom += part.height;
+        }
+        expect(27529, bottom);
+        int next = pages.size();
+        Page.append(pages, "002.jpg", 750, 358, 1);
+        expect(next + 1, pages.size());
+        expect(next, Page.fromOriginal(pages, 1, 0, 1080));
+        expect(3, Page.fromOriginal(pages, 0, pages.get(3).screenTop(1080) + 5, 1080));
+    }
+
     private static void realCollection(String path) throws IOException {
         try (ZipFile zip = new ZipFile(path)) {
+            String expectedSeries = zip.stream().map(ZipEntry::getName)
+                .filter(name -> name.contains("/") && name.endsWith(".cbz"))
+                .findFirst().orElseThrow(() -> new AssertionError("Missing series folder")).split("/")[0];
             long archiveChapters = zip.stream()
-                .filter(entry -> !entry.isDirectory() && entry.getName().startsWith("Devils Line/") &&
-                    entry.getName().endsWith(".cbz"))
+                .filter(entry -> !entry.isDirectory() && entry.getName().endsWith(".cbz"))
                 .count();
             if (archiveChapters < 2) throw new AssertionError("The collection fixture must contain multiple chapters");
             List<String> callbacks = new ArrayList<>();
             List<ZipEntry> chapters = ArchivePages.chapterEntries(zip);
             expect(archiveChapters, (long) chapters.size());
             expect(0, ArchivePages.importCollection(chapters, "Bundle", (entry, filename, series) -> {
-                expect("Devils Line", series);
+                expect(expectedSeries, series);
                 callbacks.add(filename);
                 try (ZipInputStream stream = new ZipInputStream(zip.getInputStream(entry))) {
                     ZipEntry page = stream.getNextEntry();
@@ -150,7 +174,9 @@ public final class ReaderTests {
                 return 0;
             }));
             expect(archiveChapters, (long) callbacks.size());
-            expect("Vol 01 - Ch 001.00.cbz", callbacks.get(0));
+            List<String> sorted = new ArrayList<>(callbacks);
+            sorted.sort(ArchivePages::natural);
+            expect(sorted, callbacks);
             System.out.printf("     %d chapters in one series%n", callbacks.size());
         }
     }

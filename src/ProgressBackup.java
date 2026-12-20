@@ -42,9 +42,12 @@ final class ProgressBackup {
                 String key = it.next();
                 if (!progressKey(key)) continue;
                 Object value = progress.get(key);
-                if (key.equals("resume") && value instanceof String && ((String)value).matches("[a-f0-9]{64}\\.cbz"))
+                if (key.startsWith("status:")) {
+                    if (value instanceof String && java.util.Arrays.asList("Читаю", "Прочитано", "В планах", "Отложено", "Брошено").contains(value))
+                        edit.putString(key, (String)value);
+                } else if (key.equals("resume") && value instanceof String && ((String)value).matches("[a-f0-9]{64}\\.cbz"))
                     edit.putString(key, (String)value);
-                else if (key.startsWith("read:") || key.startsWith("mode:") || key.startsWith("rtl:")) {
+                else if (key.startsWith("favorite:") || key.startsWith("history:") || key.startsWith("read:") || key.startsWith("mode:") || key.startsWith("rtl:")) {
                     if (value instanceof Boolean) edit.putBoolean(key, (Boolean)value);
                 } else if (key.startsWith("time:") && value instanceof Number) {
                     edit.putLong(key, Math.max(0L, ((Number)value).longValue()));
@@ -57,7 +60,8 @@ final class ProgressBackup {
     }
 
     static boolean progressKey(String key) {
-        return key.equals("resume") || key.startsWith("mode:") || key.startsWith("rtl:")
+        return key.startsWith("favorite:") || key.startsWith("history:") || key.startsWith("status:")
+            || key.equals("resume") || key.startsWith("mode:") || key.startsWith("rtl:")
             || key.matches("(page|offset|count|read|time):[a-f0-9]{64}\\.cbz");
     }
 }
