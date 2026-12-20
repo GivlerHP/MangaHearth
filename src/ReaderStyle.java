@@ -2,6 +2,7 @@ package com.local.mangareader;
 
 import android.content.Context;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
@@ -35,6 +36,26 @@ final class ReaderStyle {
         view.setTextColor(color);
         if (bold) view.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         return view;
+    }
+
+    Drawable icon(String name, int color, int size) {
+        int id = context.getResources().getIdentifier("ic_" + name, "drawable", context.getPackageName());
+        Drawable drawable = context.getDrawable(id).mutate();
+        drawable.setTint(color);
+        drawable.setBounds(0, 0, dp(size), dp(size));
+        return drawable;
+    }
+
+    void leadingIcon(TextView view, String name, int color, int size) {
+        view.setCompoundDrawablesRelative(icon(name, color, size), null, null, null);
+        view.setCompoundDrawablePadding(dp(7));
+    }
+
+    void accentSurface(View view, int color, boolean selected) {
+        GradientDrawable surface = surface(selected ? (color & 0xffffff) | 0x26000000 : CARD, 14);
+        if (selected) surface.setStroke(dp(1), (color & 0xffffff) | 0xa0000000);
+        view.setBackground(new android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x24ffffff), surface, null));
     }
 
     LinearLayout column() {

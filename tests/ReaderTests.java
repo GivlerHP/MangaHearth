@@ -17,8 +17,31 @@ public final class ReaderTests {
         check("Chapter and page numbers sort numerically", ReaderTests::pageOrder);
         check("Tall pages retain full width and restore the original position", ReaderTests::tallPages);
         check("Bookmark comments and positions survive serialization", ReaderTests::bookmarks);
+        check("Scene pins keep independent positions and legacy notes", ReaderTests::pins);
+        check("Opening pins centers the scene without moving progress to the previous page", ReaderTests::pinPosition);
+        check("Progress markers align with pages and group nearby scenes", ReaderTests::pinGroups);
+        check("Library filters respect read progress, favorites and removed files", ReaderTests::libraryCategories);
         if (args.length > 0) check("Series ZIP dispatches all nested CBZ files", () -> realCollection(args[0]));
         System.out.printf("%d tests passed%n", passed);
+    }
+
+    private static void libraryCategories() {
+        for (LibraryCategory category : LibraryCategory.STATUSES) {
+            expect(category, LibraryCategory.savedStatus(category.label));
+            expect(category, LibraryCategory.resolve(category.label, 5, 5, true));
+        }
+        expect(null, LibraryCategory.savedStatus("Любимое"));
+        expect(LibraryCategory.PLANNED, LibraryCategory.resolve(null, 5, 0, false));
+        expect(LibraryCategory.READING, LibraryCategory.resolve(null, 5, 0, true));
+        expect(LibraryCategory.READING, LibraryCategory.resolve(null, 5, 1, false));
+        expect(LibraryCategory.FINISHED, LibraryCategory.resolve(null, 5, 5, true));
+        LibraryCategory history = LibraryCategory.resolve(null, 0, 0, false);
+        expect(true, LibraryCategory.FINISHED.matches(history, true, false));
+        expect(true, LibraryCategory.FAVORITE.matches(history, true, false));
+        expect(false, LibraryCategory.ALL.matches(history, true, false));
+        expect(true, LibraryCategory.ALL.matches(LibraryCategory.PAUSED, false, true));
+        expect(false, LibraryCategory.FAVORITE.matches(LibraryCategory.PAUSED, false, true));
+        expect(false, LibraryCategory.READING.matches(LibraryCategory.PAUSED, true, true));
     }
 
     interface Test { void run() throws IOException; }
@@ -130,6 +153,61 @@ public final class ReaderTests {
         filenames.sort(ArchivePages::natural);
         expect(Arrays.asList("page1.png", "page2.png", "page10.png"), filenames);
         expect(true, ArchivePages.CHAPTER.matcher("Vol 01 - Ch 001.00").matches());
+    }
+
+    private static void pinPosition() {
+        List<Page> pages = new ArrayList<>();
+        Page.append(pages, "one.jpg", 720, 1440, 0);
+        Page.append(pages, "two.jpg", 720, 1440, 1);
+        Pin top = Pin.create("chapter", 1, .5f, .05f);
+        Pin lower = Pin.create("chapter", 1, .5f, .75f);
+        expect(1, top.targetPage(pages.size()));
+        expect(0, top.scrollOffset(pages.get(1), 1080, 1200));
+        expect(1020, lower.scrollOffset(pages.get(1), 1080, 1200));
+        expect(240, lower.scrollOffset(pages.get(1), 360, 600));
+        expect(0, lower.targetPage(1));
+        Pin legacy = Pin.parse(Bookmark.key(String.join("", Collections.nCopies(64, "a")) + ".cbz", 1),
+            "0.5\nNote");
+        expect(1, legacy.targetPage(pages.size()));
+        expect(480, legacy.scrollOffset(pages.get(1), 1080, 1200));
+    }
+
+    private static void pinGroups() {
+        Pin first = Pin.create("chapter", 0, .5f, .2f);
+        Pin last = Pin.create("chapter", 100, .5f, .2f);
+        Pin middle = Pin.create("chapter", 50, .5f, .8f);
+        Pin earlier = Pin.create("chapter", 50, .5f, .2f);
+        Pin nearby = Pin.create("chapter", 51, .5f, .5f);
+        List<Pin> pins = Arrays.asList(last, middle, nearby, first, earlier);
+        List<PinGroup> groups = PinGroup.layout(pins, 100, 300, 26);
+        expect(3, groups.size());
+        expect(0f, groups.get(0).position);
+        expect(150f, groups.get(1).position);
+        expect(Arrays.asList(earlier, middle, nearby), groups.get(1).pins);
+        expect(300f, groups.get(2).position);
+        expect(4, PinGroup.layout(pins, 100, 3000, 26).size());
+        expect(Collections.singletonList(first), PinGroup.layout(pins, 0, 300, 26).get(0).pins);
+        expect(0, PinGroup.layout(Collections.emptyList(), 100, 300, 26).size());
+    }
+
+    private static void pins() {
+        String file = String.join("", Collections.nCopies(64, "b")) + ".cbz";
+        Pin first = Pin.create(file, 4, .2f, .8f);
+        Pin second = Pin.create(file, 4, .4f, .1f).edit(2, "Сцена", "Один\nДва");
+        expect(false, first.key.equals(second.key));
+        expect(true, ProgressBackup.progressKey(first.key));
+        expect("", Pin.parse(first.key, first.encode()).note);
+        Pin restored = Pin.parse(second.key, second.encode());
+        expect(second.note, restored.note);
+        expect(second.title, restored.title);
+        expect(2, restored.category);
+        expect(.4f, restored.x);
+        expect(.1f, restored.y);
+        expect(true, Pin.parse(first.key, "4\nNaN\n0\n0\n\n") == null);
+        Pin legacy = Pin.parse(Bookmark.key(file, 7), "0.25\nСтарая заметка");
+        expect(7, legacy.page);
+        expect(.25f, legacy.y);
+        expect("Старая заметка", legacy.note);
     }
 
     private static void bookmarks() {

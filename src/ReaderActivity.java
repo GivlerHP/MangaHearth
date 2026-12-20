@@ -37,11 +37,11 @@ public class ReaderActivity extends Activity {
     TextView importStatus;
     LinearLayout readerBar, chapterControls;
     PagePager pager;
-    SeekBar pageProgress;
+    ChapterProgress pageProgress;
     boolean seeking;
     static final int BACKUP_EXPORT = 3, BACKUP_IMPORT = 4;
 
-    final BookmarkMenu bookmarks = new BookmarkMenu(this);
+    final PinMenu pins = new PinMenu(this);
     final ReaderStyle style = new ReaderStyle(this);
     final LibraryScreen libraryScreen = new LibraryScreen(this, style);
     ArchiveImporter importer;
@@ -236,7 +236,12 @@ public class ReaderActivity extends Activity {
         open(chapter, null);
     }
 
-    void open(Chapter chapter, Bookmark bookmark) {
+    private void leavePage() {
+        persist();
+        showLibrary();
+    }
+
+    void open(Chapter chapter, Pin pin) {
         if (repairing) {
             toast("Дождитесь проверки архивов");
             return;
@@ -251,7 +256,7 @@ public class ReaderActivity extends Activity {
         pages = new ArrayList<>();
         int ticket = ++generation;
         screen(BG);
-        style.add(root, style.button("‹  Библиотека", false, this::showLibrary), 8);
+        style.add(root, style.button("‹  Назад", false, this::leavePage), 8);
         TextView loading = style.label("Открываю главу…", 18, MUTED, false);
         loading.setGravity(Gravity.CENTER);
         root.addView(loading, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -273,29 +278,28 @@ public class ReaderActivity extends Activity {
                 }
                 pages = result;
                 resume = chapter;
-                page = Math.max(0, Math.min(pages.size() - 1, prefs.getInt("page:" + chapter.file, 0)));
-                savedOffset = prefs.getInt("offset:" + chapter.file, 0);
-                int previousCount = prefs.getInt("count:" + chapter.file, 0);
-                if (previousCount != pages.size() && pages.size() > pages.get(pages.size() - 1).sourceIndex + 1) {
-                    int width = getResources().getDisplayMetrics().widthPixels;
-                    page = Page.fromOriginal(pages, page, savedOffset, width);
-                    savedOffset = Math.max(0, savedOffset - pages.get(page).screenTop(width));
-                }
-                if (bookmark != null) {
-                    page = Math.min(bookmark.page, pages.size() - 1);
-                    Page target = pages.get(page);
-                    int width = getResources().getDisplayMetrics().widthPixels;
-                    savedOffset = Math.round(bookmark.fraction * width * target.height / target.width);
+                int width = getResources().getDisplayMetrics().widthPixels;
+                if (pin != null) {
+                    page = pin.targetPage(pages.size());
+                    savedOffset = pin.scrollOffset(pages.get(page), width, 0);
+                } else {
+                    page = Math.max(0, Math.min(pages.size() - 1, prefs.getInt("page:" + chapter.file, 0)));
+                    savedOffset = prefs.getInt("offset:" + chapter.file, 0);
+                    int previousCount = prefs.getInt("count:" + chapter.file, 0);
+                    if (previousCount != pages.size() && pages.size() > pages.get(pages.size() - 1).sourceIndex + 1) {
+                        page = Page.fromOriginal(pages, page, savedOffset, width);
+                        savedOffset = Math.max(0, savedOffset - pages.get(page).screenTop(width));
+                    }
                 }
                 prefs.edit().putInt("page:" + chapter.file, page).putInt("offset:" + chapter.file, savedOffset)
                     .putInt("count:" + chapter.file, pages.size()).putString("resume", chapter.file)
                     .putLong("time:" + chapter.file, System.currentTimeMillis()).apply();
-                renderReader();
+                renderReader(pin);
             });
         });
     }
 
-    void renderReader() {
+    private void renderReader(Pin initialPin) {
         int ticket = ++generation;
         entering = true;
         strip = null;
@@ -308,7 +312,7 @@ public class ReaderActivity extends Activity {
         chapterControls = null;
         bar.setBackgroundColor(BG);
         bar.setPadding(style.dp(8), style.dp(5), style.dp(8), style.dp(5));
-        TextView back = style.button("‹", false, () -> { persist(); showLibrary(); });
+        TextView back = style.button("‹", false, this::leavePage);
         back.setContentDescription("Вернуться в библиотеку");
         bar.addView(back);
         LinearLayout text = style.column();
@@ -326,12 +330,11 @@ public class ReaderActivity extends Activity {
         text.setContentDescription("Выбрать главу. " + current.series + ". " + chapterTitle(current.title));
         TextView menu = style.button("⋯", true, this::readerMenu);
         menu.setContentDescription("Настройки чтения");
-        bookmarks.addButton(bar);
         bar.addView(menu);
         root.addView(bar);
         updateLabel();
 
-        if (continuous) buildScroll(ticket);
+        if (continuous) buildScroll(ticket, initialPin);
         else buildPager(ticket);
         addChapterControls();
         setFullscreen(fullscreen);
@@ -353,10 +356,9 @@ public class ReaderActivity extends Activity {
         chapterControls = style.column();
         chapterControls.setBackgroundColor(BG);
         chapterControls.setPadding(style.dp(12), style.dp(3), style.dp(12), style.dp(8));
-        pageProgress = new SeekBar(this);
+        pageProgress = new ChapterProgress(this);
         pageProgress.setMax(pages.size() - 1);
         pageProgress.setProgress(page);
-        pageProgress.setEnabled(pages.size() > 1);
         pageProgress.setContentDescription("Перейти к странице");
         pageProgress.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));
         pageProgress.setThumbTintList(android.content.res.ColorStateList.valueOf(ACCENT));
@@ -375,8 +377,9 @@ public class ReaderActivity extends Activity {
         });
         LinearLayout navigation = style.row();
         if (!continuous) navigation.addView(pageArrow("←", rtl ? 1 : -1));
-        navigation.addView(pageProgress, new LinearLayout.LayoutParams(0, style.dp(44), 1));
+        navigation.addView(pageProgress, new LinearLayout.LayoutParams(0, style.dp(56), 1));
         if (!continuous) navigation.addView(pageArrow("→", rtl ? -1 : 1));
+        pins.addButton(navigation);
         chapterControls.addView(navigation);
         LinearLayout links = style.row();
         links.addView(chapterArrow("‹", "Предыдущая глава", -1));
@@ -430,10 +433,11 @@ public class ReaderActivity extends Activity {
 
     void readerMenu() {
         String[] modes = {"Вертикальная лента", "Страницы справа налево", "Страницы слева направо",
-            "Перейти к странице", "Полноэкранный режим", "Закладки серии"};
+            "Перейти к странице", "Полноэкранный режим", "Метки серии", pins.visibilityAction()};
         new android.app.AlertDialog.Builder(this).setTitle("Чтение · " + current.series)
             .setItems(modes, (dialog, index) -> {
-                if (index == 5) { bookmarks.show(current.series); return; }
+                if (index == 6) { pins.toggle(); return; }
+                if (index == 5) { pins.show(current.series); return; }
                 if (index == 3) { pagePicker(); return; }
                 if (index == 4) { toggleFullscreen(); return; }
                 persist();
@@ -441,7 +445,7 @@ public class ReaderActivity extends Activity {
                 if (!continuous) rtl = index == 1;
                 prefs.edit().putBoolean("mode:" + current.series, continuous)
                     .putBoolean("rtl:" + current.series, rtl).apply();
-                renderReader();
+                renderReader(null);
             }).show();
     }
 
@@ -459,9 +463,9 @@ public class ReaderActivity extends Activity {
             }).show();
     }
 
-    void buildScroll(int ticket) {
+    private void buildScroll(int ticket, Pin initialPin) {
         Chapter next = neighbor(1);
-        strip = new StripReader(this, pages, page, savedOffset, index -> {
+        strip = new StripReader(this, pages, page, savedOffset, initialPin, index -> {
             StripReader target = strip;
             loadBitmap(ticket, index, Math.min(2400, target.getWidth() * 2),
                 bitmap -> target.deliver(index, bitmap));
@@ -480,6 +484,7 @@ public class ReaderActivity extends Activity {
                 showLibrary();
             }
         });
+        strip.pins = pins;
         root.addView(strip, new LinearLayout.LayoutParams(-1, 0, 1));
     }
 
@@ -495,6 +500,7 @@ public class ReaderActivity extends Activity {
             updateLabel();
             persist();
         }, this::toggleFullscreen);
+        pager.pins = pins;
         root.addView(pager, new LinearLayout.LayoutParams(-1, 0, 1));
         pager.prefetch();
         entering = false;
@@ -536,7 +542,6 @@ public class ReaderActivity extends Activity {
     }
 
     void updateLabel() {
-        bookmarks.refresh();
         if (seeking) return;
         showPageNumber(page);
         if (pageProgress != null && pageProgress.getProgress() != page) pageProgress.setProgress(page);
@@ -574,8 +579,7 @@ public class ReaderActivity extends Activity {
         if (fullscreen) {
             toggleFullscreen();
         } else if (current != null) {
-            persist();
-            showLibrary();
+            leavePage();
         } else if (selectedSeries != null) {
             selectedSeries = null;
             showLibrary();

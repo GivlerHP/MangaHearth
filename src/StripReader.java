@@ -15,6 +15,8 @@ final class StripReader extends View {
         void moved(int page, int offset);
     }
 
+    PinMenu pins;
+    private Pin initialPin;
     private final List<Page> pages;
     private final float[] tops;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
@@ -40,7 +42,7 @@ final class StripReader extends View {
     private float zoom = 1, x, y, lastFocusX, lastFocusY;
     private boolean multitouch;
 
-    StripReader(Context context, List<Page> pages, int page, int offset, IntConsumer load,
+    StripReader(Context context, List<Page> pages, int page, int offset, Pin initialPin, IntConsumer load,
                 PositionListener position, Runnable chrome, String finishText, Runnable finish) {
         super(context);
         this.pages = pages;
@@ -51,6 +53,7 @@ final class StripReader extends View {
         this.finishText = finishText;
         initialPage = page;
         initialOffset = offset;
+        this.initialPin = initialPin;
         density = getResources().getDisplayMetrics().density;
         tops = new float[pages.size() + 1];
         fling = new OverScroller(context);
@@ -71,7 +74,11 @@ final class StripReader extends View {
                 postInvalidateOnAnimation();
                 return true;
             }
+            @Override public void onLongPress(MotionEvent event) {
+                if (isAttachedToWindow()) pinAt(event.getX(), event.getY(), true);
+            }
             @Override public boolean onSingleTapConfirmed(MotionEvent event) {
+                if (!isAttachedToWindow()) return true;
                 float top = endButtonTop();
                 if (event.getY() >= top && event.getY() <= top + dp(48)) {
                     finish.run();
@@ -84,7 +91,7 @@ final class StripReader extends View {
                 return true;
             }
         });
-        drag.setIsLongpressEnabled(false);
+
         pinch = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
             @Override public boolean onScaleBegin(ScaleGestureDetector detector) {
                 lastFocusX = detector.getFocusX();
@@ -113,11 +120,31 @@ final class StripReader extends View {
         fling.forceFinished(true);
         int anchor = oldWidth > 0 ? pageAt(y / zoom) : initialPage;
         float offset = oldWidth > 0 ? (y / zoom - tops[anchor]) * width / oldWidth : initialOffset;
+        if (initialPin != null) {
+            offset = initialPin.scrollOffset(pages.get(anchor), width, height);
+            initialPin = null;
+        }
         for (int index = 0; index < pages.size(); index++) {
             Page page = pages.get(index);
             tops[index + 1] = tops[index] + Math.max(1, (float) width * page.height / page.width);
         }
-        move(0, (tops[anchor] + Math.min(offset, tops[anchor + 1] - tops[anchor] - 1)) * zoom);
+        float start = (tops[anchor] + Math.min(offset, tops[anchor + 1] - tops[anchor] - 1)) * zoom;
+        move(0, start);
+    }
+
+    void pinCenter(boolean configure) {
+        float bottom = Math.min(getHeight(), tops[pages.size()] * zoom - y);
+        pinAt(getWidth() / 2f, bottom / 2, configure);
+    }
+
+    private void pinAt(float px, float py, boolean configure) {
+        fling.forceFinished(true);
+        float left = Math.max(0, getWidth() * (1 - zoom) / 2) - x;
+        float localX = (px - left) / (getWidth() * zoom);
+        float position = (py + y) / zoom;
+        if (localX < 0 || localX > 1 || position >= tops[pages.size()]) return;
+        int index = pageAt(position);
+        pins.place(index, localX, (position - tops[index]) / (tops[index + 1] - tops[index]), configure);
     }
 
     void jump(int page) {

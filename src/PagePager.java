@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.function.IntConsumer;
 
 final class PagePager extends View {
+    PinMenu pins;
     private final List<Page> pages;
     private final boolean rtl;
     private final IntConsumer onPage;
@@ -51,7 +52,12 @@ final class PagePager extends View {
         setClickable(true);
         taps = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onDown(MotionEvent event) { return true; }
+            @Override public void onLongPress(MotionEvent event) {
+                if (isAttachedToWindow() && bounds.contains(event.getX(), event.getY()))
+                    pinAt(event.getX(), event.getY(), true);
+            }
             @Override public boolean onSingleTapConfirmed(MotionEvent event) {
+                if (!isAttachedToWindow()) return true;
                 float fraction = event.getX() / getWidth();
                 if (zoom > 1 || fraction >= .28f && fraction <= .72f) return performClick();
                 step((fraction < .28f ? -1 : 1) * spatialOrder());
@@ -199,6 +205,15 @@ final class PagePager extends View {
         float top = (getHeight() - height) / 2 + (active ? panY : 0);
         bounds.set(left, top, left + width, top + height);
         canvas.drawBitmap(bitmap, null, bounds, paint);
+    }
+
+    void pinCenter(boolean configure) {
+        pinAt(getWidth() / 2f, getHeight() / 2f, configure);
+    }
+
+    private void pinAt(float x, float y, boolean configure) {
+        if (animation != null || bitmaps.get(page) == null || bounds.isEmpty()) return;
+        pins.place(page, (x - bounds.left) / bounds.width(), (y - bounds.top) / bounds.height(), configure);
     }
 
     private float fit(Page entry) {

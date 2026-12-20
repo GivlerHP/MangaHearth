@@ -12,13 +12,13 @@ import java.util.zip.ZipFile;
 import static com.local.mangareader.ReaderActivity.BACKUP_EXPORT;
 import static com.local.mangareader.ReaderActivity.BACKUP_IMPORT;
 import static com.local.mangareader.ReaderStyle.*;
+import static com.local.mangareader.LibraryCategory.*;
 import static com.local.mangareader.ArchivePages.*;
 
 final class LibraryScreen {
     private final ReaderActivity host;
     private final ReaderStyle style;
-    private String filter = "Все";
-    private static final String[] STATUSES = {"Читаю", "Прочитано", "В планах", "Отложено", "Брошено"};
+    private LibraryCategory filter = ALL;
     private String query = "";
     private final Map<String, Integer> positions = new HashMap<>();
     private final android.util.LruCache<String, Bitmap> covers = new android.util.LruCache<String, Bitmap>(8 * 1024 * 1024) {
@@ -71,22 +71,38 @@ final class LibraryScreen {
             }
             if (first != null) {
                 Chapter initial = first;
-                Chapter target = host.resume != null && host.resume.series.equals(host.selectedSeries) ? host.resume : initial;
+                Chapter target = initial;
+                long latest = 0;
+                for (Chapter chapter : chaptersOf(section)) {
+                    long time = host.prefs.getLong("time:" + chapter.file, 0);
+                    if (time > latest) {
+                        target = chapter;
+                        latest = time;
+                    }
+                }
+                Chapter start = target;
                 style.add(body, seriesFeature(initial, host.selectedSeries,
-                    plural(chapterCount, "глава", "главы", "глав"), () -> host.open(target)), 16);
+                    latest == 0 ? plural(chapterCount, "глава", "главы", "глав")
+                        : "Продолжить · " + chapterTitle(start.title) + " · Стр. " +
+                            (host.prefs.getInt("page:" + start.file, 0) + 1), () -> host.open(start)), 16);
                 String series = host.selectedSeries;
                 LinearLayout tools = style.row();
-                tools.addView(style.button(status(series) + "  ▾", false, () -> statusMenu(series)),
-                    new LinearLayout.LayoutParams(0, -2, 1));
-                TextView star = style.button(favorite(series) ? "★" : "☆", favorite(series), () -> toggleFavorite(series));
-                star.setTextSize(22);
-                star.setContentDescription(favorite(series) ? "Убрать из любимого" : "Добавить в любимое");
-                tools.addView(star);
+                LibraryCategory status = new SeriesState(series, chaptersOf(series)).status;
+                TextView changeStatus = style.button(status.label + "  ▾", false, () -> statusMenu(series));
+                style.leadingIcon(changeStatus, status.icon, status.color, 21);
+                style.accentSurface(changeStatus, status.color, true);
+                changeStatus.setTextColor(status.color);
+                tools.addView(changeStatus, new LinearLayout.LayoutParams(0, -2, 1));
+                LinearLayout.LayoutParams heart = new LinearLayout.LayoutParams(style.dp(48), style.dp(48));
+                heart.leftMargin = heart.rightMargin = style.dp(8);
+                tools.addView(favoriteButton(series, false, null), heart);
                 TextView more = style.button("⋯", false, () -> seriesMenu(series));
                 more.setContentDescription("Действия с серией");
                 tools.addView(more);
                 style.add(body, tools, 12);
-                style.add(body, style.button("Закладки серии", false, () -> host.bookmarks.show(series)), 8);
+                TextView pins = style.button("Метки серии", false, () -> host.pins.show(series));
+                style.leadingIcon(pins, "pin", ACCENT, 19);
+                style.add(body, pins, 8);
                 style.add(body, style.label("Главы", 24, INK, true), 20);
             }
             long size = 0;
@@ -94,11 +110,7 @@ final class LibraryScreen {
                 size += new File(host.getFilesDir(), item.file).length();
             style.add(body, style.label(android.text.format.Formatter.formatFileSize(host, size), 14, MUTED, false), 5);
             for (Chapter chapter : host.library) if (chapter.series.equals(host.selectedSeries)) {
-                int count = host.prefs.getInt("count:" + chapter.file, 0);
-                String detail = count == 0 ? "Открыть главу" : "Страница " +
-                    (host.prefs.getInt("page:" + chapter.file, 0) + 1) + " из " + count;
-                if (host.prefs.getBoolean("read:" + chapter.file, false)) detail = "Прочитано";
-                View card = chapterRow(chapter, detail);
+                View card = chapterRow(chapter);
                 card.setOnLongClickListener(v -> { chapterMenu(chapter); return true; });
                 style.add(body, card, 10);
             }
@@ -127,8 +139,7 @@ final class LibraryScreen {
         if (host.resume != null) {
             Chapter last = host.resume;
             style.add(body, style.label("Продолжить чтение", 19, INK, true), 24);
-            style.add(body, seriesFeature(last, last.series, chapterTitle(last.title) + "  ·  Стр. " +
-                (host.prefs.getInt("page:" + last.file, 0) + 1), () -> host.open(last)), 9);
+            style.add(body, resumeCard(last), 9);
         }
         EditText search = new EditText(host);
         search.setSingleLine(true);
@@ -138,46 +149,34 @@ final class LibraryScreen {
         search.setPadding(style.dp(14), style.dp(5), style.dp(14), style.dp(5));
         search.setMinHeight(style.dp(48));
         search.setBackground(style.surface(CARD, 15));
+        style.leadingIcon(search, "search", MUTED, 21);
         search.setText(query);
         body.setFocusableInTouchMode(true);
         body.requestFocus();
         style.add(body, search, 22);
         LinearLayout collection = style.column();
-        HorizontalScrollView tabs = new HorizontalScrollView(host);
-        tabs.setHorizontalScrollBarEnabled(false);
-        LinearLayout filters = style.row();
-        tabs.addView(filters);
-        for (String label : new String[]{"Все", "Любимое", "Читаю", "Прочитано", "В планах", "Отложено", "Брошено"}) {
-            TextView tab = style.button(label, false, () -> {
-                filter = label;
-                for (int i = 0; i < filters.getChildCount(); i++) {
-                    TextView item = (TextView) filters.getChildAt(i);
-                    selectTab(item, label.contentEquals(item.getText()));
-                }
-                fillCollection(collection);
-            });
-            selectTab(tab, filter.equals(label));
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
-            params.rightMargin = style.dp(6);
-            filters.addView(tab, params);
-            if (filter.equals(label)) tabs.post(() -> tabs.scrollTo(tab.getLeft(), 0));
-        }
-        style.add(body, tabs, 12);
-        style.add(body, collection, 8);
-        fillCollection(collection);
+        LibraryFilters tabs = new LibraryFilters(host, filter, (sender, category) -> {
+            filter = category;
+            fillCollection(collection, sender);
+        });
+        style.add(body, tabs, 14);
+        style.add(body, collection, 4);
+
+        fillCollection(collection, tabs);
         search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence value, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence value, int start, int before, int count) {
                 query = value.toString();
-                fillCollection(collection);
+                fillCollection(collection, tabs);
             }
             @Override public void afterTextChanged(Editable value) {}
         });
     }
 
-    void fillCollection(LinearLayout body) {
+    private void fillCollection(LinearLayout body, LibraryFilters tabs) {
         body.removeAllViews();
         LinkedHashMap<String, ArrayList<Chapter>> groups = new LinkedHashMap<>();
+        String needle = query.trim().toLowerCase(Locale.ROOT);
         ArrayList<Chapter> ordered = new ArrayList<>(host.library);
         if (host.prefs.getBoolean("sortRecent", true)) {
             Map<String, Long> recent = new HashMap<>();
@@ -188,7 +187,7 @@ final class LibraryScreen {
             ordered.sort((a, b) -> Long.compare(recent.get(b.series), recent.get(a.series)));
         }
         for (Chapter chapter : ordered) {
-            if (!chapter.series.toLowerCase(Locale.ROOT).contains(query.trim().toLowerCase(Locale.ROOT))) continue;
+            if (!chapter.series.toLowerCase(Locale.ROOT).contains(needle)) continue;
             ArrayList<Chapter> chapters = groups.get(chapter.series);
             if (chapters == null) {
                 chapters = new ArrayList<>();
@@ -199,21 +198,33 @@ final class LibraryScreen {
         for (String key : host.prefs.getAll().keySet()) {
             if (!key.startsWith("history:") || !host.prefs.getBoolean(key, false)) continue;
             String name = key.substring("history:".length());
-            if (name.toLowerCase(Locale.ROOT).contains(query.trim().toLowerCase(Locale.ROOT)))
+            if (name.toLowerCase(Locale.ROOT).contains(needle))
                 groups.putIfAbsent(name, new ArrayList<>());
         }
-        groups.entrySet().removeIf(entry -> {
+        int[] counts = new int[LibraryCategory.values().length];
+        Map<String, SeriesState> visible = new LinkedHashMap<>();
+        for (Map.Entry<String, ArrayList<Chapter>> entry : groups.entrySet()) {
             String name = entry.getKey();
-            if (filter.equals("Все")) return entry.getValue().isEmpty();
-            if (filter.equals("Любимое")) return !favorite(name);
-            return !filter.equals(status(name, entry.getValue()));
-        });
-        if (groups.isEmpty()) {
+            SeriesState state = new SeriesState(name, entry.getValue());
+            boolean liked = favorite(name);
+            for (LibraryCategory category : LibraryCategory.values()) {
+                if (category.matches(state.status, liked, state.first != null)) {
+                    counts[category.ordinal()]++;
+                    if (category == filter) visible.put(name, state);
+                }
+            }
+        }
+        for (LibraryCategory category : LibraryCategory.values())
+            tabs.setCount(category, counts[category.ordinal()]);
+        if (visible.isEmpty()) {
             LinearLayout empty = style.column();
             empty.setPadding(style.dp(20), style.dp(24), style.dp(20), style.dp(24));
             empty.setBackground(style.surface(CARD, 22));
-            empty.addView(style.label(host.library.isEmpty() && filter.equals("Все") ? "Здесь появится ваша манга" : "Ничего не найдено", 22, INK, true));
-            if (host.library.isEmpty() && filter.equals("Все")) style.add(empty, style.label("Выберите архивы CBZ или ZIP с изображениями. Чтобы собрать главы в одну серию, импортируйте её папку.", 16, MUTED, false), 10);
+            TextView title = style.label(host.library.isEmpty() && filter == ALL ? "Здесь появится ваша манга"
+                : query.trim().isEmpty() ? "В этом списке пока пусто" : "Ничего не найдено", 19, INK, true);
+            style.leadingIcon(title, filter.icon, filter.color, 26);
+            empty.addView(title);
+            if (host.library.isEmpty() && filter == ALL) style.add(empty, style.label("Выберите архивы CBZ или ZIP с изображениями. Чтобы собрать главы в одну серию, импортируйте её папку.", 16, MUTED, false), 10);
             style.add(body, empty, 24);
         } else {
             style.add(body, style.label("Коллекция", 22, INK, true), 20);
@@ -221,33 +232,20 @@ final class LibraryScreen {
             int columns = Math.max(2, Math.min(5, (width - 32) / 145));
             LinearLayout shelf = null;
             int slot = 0;
-            for (Map.Entry<String, ArrayList<Chapter>> entry : groups.entrySet()) {
+            for (Map.Entry<String, SeriesState> entry : visible.entrySet()) {
                 if (slot == 0) {
                     shelf = style.row();
                     shelf.setGravity(Gravity.TOP);
                     style.add(body, shelf, 12);
                 }
                 String name = entry.getKey();
-                ArrayList<Chapter> chapters = entry.getValue();
-                if (chapters.isEmpty()) {
-                    TextView item = style.button(name + "\nПрочитано · без файлов", false, () -> historyMenu(name));
-                    item.setMinHeight(style.dp(130));
-                    addTile(shelf, item, slot++);
-                    if (slot == columns) slot = 0;
-                    continue;
-                }
-                int read = 0;
-                for (Chapter chapter : chapters) if (host.prefs.getBoolean("read:" + chapter.file, false)) read++;
-                String detail = plural(chapters.size(), "глава", "главы", "глав");
-                detail = (favorite(name) ? "★  " : "") + status(name, chapters) + "\n" + detail;
-                if (read > 0) detail += "  ·  " + read + "/" + chapters.size();
-                View card = coverCard(chapters.get(0), name, detail, () -> {
-                    host.selectedSeries = name;
-                    show();
-                });
-                card.setOnLongClickListener(view -> {
-                    seriesMenu(name);
-                    return true;
+                View card = coverCard(name, entry.getValue(), () -> {
+                    if (filter == FAVORITE) {
+                        fillCollection(body, tabs);
+                    } else {
+                        counts[FAVORITE.ordinal()] += favorite(name) ? 1 : -1;
+                        tabs.setCount(FAVORITE, counts[FAVORITE.ordinal()]);
+                    }
                 });
                 addTile(shelf, card, slot++);
                 if (slot == columns) slot = 0;
@@ -258,18 +256,35 @@ final class LibraryScreen {
         }
     }
 
-    private void selectTab(TextView tab, boolean active) {
-        tab.setSelected(active);
-        tab.setTextColor(active ? DARK : INK);
-        tab.setBackground(style.surface(active ? ACCENT : CARD, 16));
+    private final class SeriesState {
+        final Chapter first;
+        final int total, read;
+        final LibraryCategory status;
+
+        SeriesState(String name, List<Chapter> chapters) {
+            total = chapters.size();
+            first = total == 0 ? null : chapters.get(0);
+            int completed = 0;
+            boolean opened = false;
+            for (Chapter chapter : chapters) {
+                if (host.prefs.getBoolean("read:" + chapter.file, false)) completed++;
+                if (!opened && host.prefs.contains("time:" + chapter.file)) opened = true;
+            }
+            read = completed;
+            status = LibraryCategory.resolve(host.prefs.getString("status:" + name, null), total, read, opened);
+        }
     }
 
     private boolean favorite(String name) {
         return host.prefs.getBoolean("favorite:" + name, false);
     }
 
-    private void toggleFavorite(String name) {
+    private void flipFavorite(String name) {
         host.prefs.edit().putBoolean("favorite:" + name, !favorite(name)).apply();
+    }
+
+    private void toggleFavorite(String name) {
+        flipFavorite(name);
         show();
     }
 
@@ -279,35 +294,30 @@ final class LibraryScreen {
         return chapters;
     }
 
-    private String status(String name) {
-        return status(name, chaptersOf(name));
-    }
-
-    private String status(String name, List<Chapter> chapters) {
-        if (chapters.isEmpty()) return "Прочитано";
-        String manual = host.prefs.getString("status:" + name, null);
-        if (manual != null) return manual;
-        boolean started = false, finished = true;
-        for (Chapter chapter : chapters) {
-            boolean read = host.prefs.getBoolean("read:" + chapter.file, false);
-            finished &= read;
-            started |= read || host.prefs.contains("time:" + chapter.file);
-        }
-        if (finished) return "Прочитано";
-        return started ? "Читаю" : "В планах";
-    }
-
     private void statusMenu(String name) {
-        String[] choices = Arrays.copyOf(STATUSES, STATUSES.length + 1);
-        choices[STATUSES.length] = "Автоматически по прогрессу";
-        String manual = host.prefs.getString("status:" + name, null);
-        int selected = manual == null ? STATUSES.length : Arrays.asList(STATUSES).indexOf(manual);
+        List<String> labels = new ArrayList<>();
+        for (LibraryCategory status : STATUSES) labels.add(status.label);
+        labels.add("Автоматически по прогрессу");
+        LibraryCategory manual = savedStatus(host.prefs.getString("status:" + name, null));
+        int selected = manual == null ? STATUSES.size() : STATUSES.indexOf(manual);
+        ArrayAdapter<String> choices = new ArrayAdapter<String>(host,
+                android.R.layout.simple_list_item_single_choice, labels) {
+            @Override public View getView(int position, View recycled, ViewGroup parent) {
+                TextView item = (TextView) super.getView(position, recycled, parent);
+                LibraryCategory status = position == STATUSES.size() ? null : STATUSES.get(position);
+                style.leadingIcon(item, status == null ? "history" : status.icon,
+                    status == null ? MUTED : status.color, 22);
+                item.setSingleLine(false);
+                item.setTextSize(16);
+                return item;
+            }
+        };
         new android.app.AlertDialog.Builder(host).setTitle(name)
             .setSingleChoiceItems(choices, selected, (dialog, index) -> {
                 dialog.dismiss();
                 android.content.SharedPreferences.Editor edit = host.prefs.edit();
-                if (index == STATUSES.length) edit.remove("status:" + name);
-                else edit.putString("status:" + name, STATUSES[index]);
+                if (index == STATUSES.size()) edit.remove("status:" + name);
+                else edit.putString("status:" + name, STATUSES.get(index).label);
                 edit.remove("history:" + name).apply();
                 show();
             }).show();
@@ -350,7 +360,7 @@ final class LibraryScreen {
         List<Chapter> chapters = chaptersOf(name);
         android.content.SharedPreferences.Editor edit = host.prefs.edit();
         if (remember) {
-            edit.putBoolean("history:" + name, true).putString("status:" + name, "Прочитано");
+            edit.putBoolean("history:" + name, true).putString("status:" + name, FINISHED.label);
             for (Chapter chapter : chapters) edit.putBoolean("read:" + chapter.file, true);
             if (!edit.commit()) {
                 host.toast("Не удалось сохранить историю");
@@ -377,7 +387,7 @@ final class LibraryScreen {
         host.updateResume();
         host.selectedSeries = null;
         if (failed > 0) host.toast("Не удалось удалить глав: " + failed);
-        else if (remember) filter = "Прочитано";
+        else if (remember) filter = FINISHED;
         show();
     }
 
@@ -387,36 +397,136 @@ final class LibraryScreen {
         shelf.addView(tile, params);
     }
 
-    private View coverCard(Chapter chapter, String title, String detail, Runnable action) {
+    private ImageButton favoriteButton(String name, boolean overlay, Runnable action) {
+        ImageButton heart = new ImageButton(host);
+        heart.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        heart.setPadding(style.dp(13), style.dp(13), style.dp(13), style.dp(13));
+        if (overlay) {
+            heart.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x40ffffff),
+                new android.graphics.drawable.InsetDrawable(style.surface(0xc0151419, 18), style.dp(6)), null));
+        }
+        updateHeart(heart, name, overlay);
+        heart.setOnClickListener(view -> {
+            flipFavorite(name);
+            updateHeart(heart, name, overlay);
+            if (action != null) action.run();
+        });
+        return heart;
+    }
+
+    private void updateHeart(ImageButton heart, String name, boolean overlay) {
+        boolean liked = favorite(name);
+        if (!overlay) style.accentSurface(heart, FAVORITE.color, liked);
+        heart.setSelected(liked);
+        heart.setImageDrawable(style.icon(liked ? FAVORITE.icon : "heart_outline", liked ? FAVORITE.color : INK, 22));
+        heart.setContentDescription((liked ? "Убрать из любимого, " : "Добавить в любимое, ") + name);
+    }
+
+    private View progressLine(int value, int total, int color) {
+        View track = new View(host);
+        track.setBackgroundColor(0xff423f4b);
+        android.graphics.drawable.ClipDrawable fill = new android.graphics.drawable.ClipDrawable(
+            new android.graphics.drawable.ColorDrawable(color), Gravity.START,
+            android.graphics.drawable.ClipDrawable.HORIZONTAL);
+        track.setForeground(fill);
+        if (total > 0) fill.setLevel(Math.round(10000f * Math.min(total, value) / total));
+        return track;
+    }
+
+    private View coverCard(String title, SeriesState series, Runnable onFavorite) {
         LinearLayout tile = style.column();
         tile.setBackground(style.surface(CARD, 14));
         tile.setClipToOutline(true);
+        FrameLayout art = new FrameLayout(host);
         ImageView cover = new ImageView(host) {
             @Override protected void onMeasure(int widthSpec, int heightSpec) {
                 int width = MeasureSpec.getSize(widthSpec);
                 setMeasuredDimension(width, Math.round(width * 1.36f));
             }
         };
-        cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        cover.setBackgroundColor(DARK);
-        tile.addView(cover, new LinearLayout.LayoutParams(-1, -2));
+        boolean local = series.first != null;
+        cover.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            new int[] {local ? DARK : 0xff25423e, CARD}));
+        if (local) {
+            cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            loadCover(series.first, cover);
+        } else {
+            cover.setScaleType(ImageView.ScaleType.CENTER);
+            cover.setImageDrawable(style.icon("history", FINISHED.color, 24));
+        }
+        art.addView(cover, new FrameLayout.LayoutParams(-1, -2));
+        art.addView(favoriteButton(title, true, onFavorite),
+            new FrameLayout.LayoutParams(style.dp(48), style.dp(48), Gravity.TOP | Gravity.END));
+        tile.addView(art, new LinearLayout.LayoutParams(-1, -2));
+        if (local && series.read > 0) {
+            art.addView(progressLine(series.read, series.total, series.status.color),
+                new FrameLayout.LayoutParams(-1, style.dp(3), Gravity.BOTTOM));
+        }
         LinearLayout caption = style.column();
         caption.setPadding(style.dp(10), style.dp(9), style.dp(10), style.dp(11));
         TextView name = style.label(title, 15, INK, true);
         name.setLines(2);
         name.setEllipsize(TextUtils.TruncateAt.END);
         caption.addView(name);
-        TextView status = style.label(detail, 12, MUTED, false);
-        status.setMaxLines(2);
-        status.setEllipsize(TextUtils.TruncateAt.END);
-        style.add(caption, status, 3);
+        TextView status = style.label(series.status.label, 13, series.status.color, true);
+        style.leadingIcon(status, series.status.icon, series.status.color, 16);
+        style.add(caption, status, 5);
+        String detail = !local ? "Без файлов" : series.read == 0
+            ? plural(series.total, "глава", "главы", "глав")
+            : "Главы  " + series.read + " / " + series.total;
+        style.add(caption, style.label(detail, 12, MUTED, false), 3);
         tile.addView(caption);
         tile.setForeground(new android.graphics.drawable.RippleDrawable(
             android.content.res.ColorStateList.valueOf(0x29ffffff), null, style.surface(INK, 14)));
-        tile.setOnClickListener(view -> action.run());
+        if (local) {
+            tile.setOnClickListener(view -> {
+                host.selectedSeries = title;
+                show();
+            });
+            tile.setOnLongClickListener(view -> { seriesMenu(title); return true; });
+        } else {
+            tile.setOnClickListener(view -> historyMenu(title));
+        }
         tile.setFocusable(true);
-        loadCover(chapter, cover);
         return tile;
+    }
+
+    private View resumeCard(Chapter chapter) {
+        LinearLayout card = style.row();
+        card.setBackground(style.surface(CARD, 16));
+        card.setClipToOutline(true);
+        card.setPadding(style.dp(10), style.dp(10), style.dp(14), style.dp(10));
+        ImageView cover = new ImageView(host);
+        cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        cover.setBackground(style.surface(DARK, 10));
+        cover.setClipToOutline(true);
+        card.addView(cover, new LinearLayout.LayoutParams(style.dp(74), style.dp(100)));
+        loadCover(chapter, cover);
+        LinearLayout text = style.column();
+        text.setPadding(style.dp(14), 0, 0, 0);
+        TextView name = style.label(chapter.series, 18, INK, true);
+        name.setMaxLines(2);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        text.addView(name);
+        int page = host.prefs.getInt("page:" + chapter.file, 0) + 1;
+        int total = host.prefs.getInt("count:" + chapter.file, 0);
+        TextView position = style.label(chapterTitle(chapter.title) + " · Стр. " + page
+            + (total > 0 ? "/" + total : ""), 13, MUTED, false);
+        position.setMaxLines(2);
+        position.setEllipsize(TextUtils.TruncateAt.END);
+        style.add(text, position, 5);
+        if (total > 0) {
+            LinearLayout.LayoutParams line = new LinearLayout.LayoutParams(-1, style.dp(4));
+            line.topMargin = style.dp(10);
+            text.addView(progressLine(page, total, ACCENT), line);
+        }
+        card.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
+        card.setForeground(new android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x29ffffff), null, style.surface(INK, 16)));
+        card.setOnClickListener(view -> host.open(chapter));
+        card.setFocusable(true);
+        return card;
     }
 
     View seriesFeature(Chapter chapter, String title, String detail, Runnable action) {
@@ -475,13 +585,20 @@ final class LibraryScreen {
         });
     }
 
-    View chapterRow(Chapter chapter, String detail) {
+    private View chapterRow(Chapter chapter) {
+        int count = host.prefs.getInt("count:" + chapter.file, 0);
+        boolean read = host.prefs.getBoolean("read:" + chapter.file, false);
+        String detail = read ? FINISHED.label : count == 0 ? "Открыть главу" : "Страница " +
+            (host.prefs.getInt("page:" + chapter.file, 0) + 1) + " из " + count;
         LinearLayout card = style.row();
         card.setPadding(style.dp(16), style.dp(12), style.dp(12), style.dp(12));
         card.setBackground(style.surface(CARD, 12));
         LinearLayout text = style.column();
         text.addView(style.label(chapterTitle(chapter.title), 17, INK, true));
-        style.add(text, style.label(detail, 13, MUTED, false), 4);
+        LibraryCategory state = read ? FINISHED : READING;
+        TextView info = style.label(detail, 13, count == 0 && !read ? MUTED : state.color, false);
+        if (read || count > 0) style.leadingIcon(info, state.icon, state.color, 16);
+        style.add(text, info, 4);
         card.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
         TextView menu = style.button("⋯", false, () -> chapterMenu(chapter));
         menu.setContentDescription("Действия с главой");
@@ -525,8 +642,8 @@ final class LibraryScreen {
 
     void libraryMenu() {
         new android.app.AlertDialog.Builder(host).setTitle("Настройки библиотеки")
-            .setItems(new String[]{"Сортировка", "Экспорт прогресса", "Импорт прогресса", "Все закладки"}, (dialog, option) -> {
-                if (option == 3) { host.bookmarks.show(null); return; }
+            .setItems(new String[]{"Сортировка", "Экспорт прогресса", "Импорт прогресса", "Все метки"}, (dialog, option) -> {
+                if (option == 3) { host.pins.show(null); return; }
                 if (option == 0) {
                     new android.app.AlertDialog.Builder(host).setTitle("Сортировка")
                         .setSingleChoiceItems(new String[]{"Недавно открытые", "По названию"},
