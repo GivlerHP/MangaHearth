@@ -16,6 +16,7 @@ public final class ReaderTests {
         check("Reading progress keys exclude unrelated preferences", ReaderTests::progressKeys);
         check("Chapter and page numbers sort numerically", ReaderTests::pageOrder);
         check("Tall pages retain full width and restore the original position", ReaderTests::tallPages);
+        check("Bookmark comments and positions survive serialization", ReaderTests::bookmarks);
         if (args.length > 0) check("Series ZIP dispatches all nested CBZ files", () -> realCollection(args[0]));
         System.out.printf("%d tests passed%n", passed);
     }
@@ -129,6 +130,21 @@ public final class ReaderTests {
         filenames.sort(ArchivePages::natural);
         expect(Arrays.asList("page1.png", "page2.png", "page10.png"), filenames);
         expect(true, ArchivePages.CHAPTER.matcher("Vol 01 - Ch 001.00").matches());
+    }
+
+    private static void bookmarks() {
+        String file = String.join("", Collections.nCopies(64, "a")) + ".cbz";
+        String key = Bookmark.key(file, 12);
+        expect(true, ProgressBackup.progressKey(key));
+        Bookmark original = new Bookmark(12, .375f, "Важная сцена\nГерои поцеловались");
+        Bookmark restored = Bookmark.parse(key, original.encode());
+        expect(12, restored.page);
+        expect(original.fraction, restored.fraction);
+        expect(original.comment, restored.comment);
+        expect("", Bookmark.parse(Bookmark.key(file, 0), "0\n").comment);
+        expect(false, ProgressBackup.progressKey(Bookmark.key("../file", 0)));
+        expect(true, Bookmark.parse(key, "NaN\n") == null);
+        expect(true, Bookmark.parse(key, "2\n") == null);
     }
 
     private static void tallPages() {

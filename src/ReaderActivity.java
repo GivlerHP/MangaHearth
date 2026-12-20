@@ -41,6 +41,7 @@ public class ReaderActivity extends Activity {
     boolean seeking;
     static final int BACKUP_EXPORT = 3, BACKUP_IMPORT = 4;
 
+    final BookmarkMenu bookmarks = new BookmarkMenu(this);
     final ReaderStyle style = new ReaderStyle(this);
     final LibraryScreen libraryScreen = new LibraryScreen(this, style);
     ArchiveImporter importer;
@@ -232,6 +233,10 @@ public class ReaderActivity extends Activity {
     }
 
     void open(Chapter chapter) {
+        open(chapter, null);
+    }
+
+    void open(Chapter chapter, Bookmark bookmark) {
         if (repairing) {
             toast("Дождитесь проверки архивов");
             return;
@@ -276,6 +281,12 @@ public class ReaderActivity extends Activity {
                     page = Page.fromOriginal(pages, page, savedOffset, width);
                     savedOffset = Math.max(0, savedOffset - pages.get(page).screenTop(width));
                 }
+                if (bookmark != null) {
+                    page = Math.min(bookmark.page, pages.size() - 1);
+                    Page target = pages.get(page);
+                    int width = getResources().getDisplayMetrics().widthPixels;
+                    savedOffset = Math.round(bookmark.fraction * width * target.height / target.width);
+                }
                 prefs.edit().putInt("page:" + chapter.file, page).putInt("offset:" + chapter.file, savedOffset)
                     .putInt("count:" + chapter.file, pages.size()).putString("resume", chapter.file)
                     .putLong("time:" + chapter.file, System.currentTimeMillis()).apply();
@@ -315,6 +326,7 @@ public class ReaderActivity extends Activity {
         text.setContentDescription("Выбрать главу. " + current.series + ". " + chapterTitle(current.title));
         TextView menu = style.button("⋯", true, this::readerMenu);
         menu.setContentDescription("Настройки чтения");
+        bookmarks.addButton(bar);
         bar.addView(menu);
         root.addView(bar);
         updateLabel();
@@ -418,9 +430,10 @@ public class ReaderActivity extends Activity {
 
     void readerMenu() {
         String[] modes = {"Вертикальная лента", "Страницы справа налево", "Страницы слева направо",
-            "Перейти к странице", "Полноэкранный режим"};
+            "Перейти к странице", "Полноэкранный режим", "Закладки серии"};
         new android.app.AlertDialog.Builder(this).setTitle("Чтение · " + current.series)
             .setItems(modes, (dialog, index) -> {
+                if (index == 5) { bookmarks.show(current.series); return; }
                 if (index == 3) { pagePicker(); return; }
                 if (index == 4) { toggleFullscreen(); return; }
                 persist();
@@ -523,6 +536,7 @@ public class ReaderActivity extends Activity {
     }
 
     void updateLabel() {
+        bookmarks.refresh();
         if (seeking) return;
         showPageNumber(page);
         if (pageProgress != null && pageProgress.getProgress() != page) pageProgress.setProgress(page);

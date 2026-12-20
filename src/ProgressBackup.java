@@ -42,7 +42,9 @@ final class ProgressBackup {
                 String key = it.next();
                 if (!progressKey(key)) continue;
                 Object value = progress.get(key);
-                if (key.startsWith("status:")) {
+                if (key.startsWith("bookmark:")) {
+                    if (Bookmark.parse(key, value) != null) edit.putString(key, (String) value);
+                } else if (key.startsWith("status:")) {
                     if (value instanceof String && java.util.Arrays.asList("Читаю", "Прочитано", "В планах", "Отложено", "Брошено").contains(value))
                         edit.putString(key, (String)value);
                 } else if (key.equals("resume") && value instanceof String && ((String)value).matches("[a-f0-9]{64}\\.cbz"))
@@ -60,7 +62,7 @@ final class ProgressBackup {
     }
 
     static boolean progressKey(String key) {
-        return key.startsWith("favorite:") || key.startsWith("history:") || key.startsWith("status:")
+        return Bookmark.validKey(key) || key.startsWith("favorite:") || key.startsWith("history:") || key.startsWith("status:")
             || key.equals("resume") || key.startsWith("mode:") || key.startsWith("rtl:")
             || key.matches("(page|offset|count|read|time):[a-f0-9]{64}\\.cbz");
     }

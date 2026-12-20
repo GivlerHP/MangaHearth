@@ -86,6 +86,7 @@ final class LibraryScreen {
                 more.setContentDescription("Действия с серией");
                 tools.addView(more);
                 style.add(body, tools, 12);
+                style.add(body, style.button("Закладки серии", false, () -> host.bookmarks.show(series)), 8);
                 style.add(body, style.label("Главы", 24, INK, true), 20);
             }
             long size = 0;
@@ -524,7 +525,8 @@ final class LibraryScreen {
 
     void libraryMenu() {
         new android.app.AlertDialog.Builder(host).setTitle("Настройки библиотеки")
-            .setItems(new String[]{"Сортировка", "Экспорт прогресса", "Импорт прогресса"}, (dialog, option) -> {
+            .setItems(new String[]{"Сортировка", "Экспорт прогресса", "Импорт прогресса", "Все закладки"}, (dialog, option) -> {
+                if (option == 3) { host.bookmarks.show(null); return; }
                 if (option == 0) {
                     new android.app.AlertDialog.Builder(host).setTitle("Сортировка")
                         .setSingleChoiceItems(new String[]{"Недавно открытые", "По названию"},
